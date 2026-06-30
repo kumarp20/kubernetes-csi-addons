@@ -61,9 +61,7 @@ func TestVolumeGroupReplication(t *testing.T) {
 }
 
 var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
-	var (
-		f *framework.Framework
-	)
+	var f *framework.Framework
 
 	ginkgo.BeforeAll(func() {
 		f = framework.NewFramework("volumegroupreplication-e2e")
@@ -175,10 +173,6 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 		})
 
 		ginkgo.It("should add PVC to existing VolumeGroupReplication", func() {
-			if f.IsVolumeGroupReplicationModeSYNC() {
-				ginkgo.Skip("SYNC replication: PowerStore requires pausing replication before adding volumes to a SYNC replicated VG")
-			}
-
 			ginkgo.By("Getting VolumeGroupReplicationClass configuration")
 			provisioner := f.GetVolumeGroupReplicationProvisioner()
 			gomega.Expect(provisioner).NotTo(gomega.BeEmpty(), "Provisioner must be configured")
@@ -216,6 +210,25 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			pvc3 := createPVCWithLabels(f, "test-pvc-add-3", map[string]string{"replication-group": groupLabel})
 			pvc3 = f.WaitForPVCBound(pvc3.Name)
 
+			ginkgo.By("Triggering VGR reconciliation by toggling AutoResync")
+			vgr = getVolumeGroupReplication(f, vgr.Name)
+			originalAutoResync := vgr.Spec.AutoResync
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			err := retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				err := f.Client.Update(context.Background(), vgr)
+				if err != nil {
+					return err
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
+
 			ginkgo.By("Waiting for VolumeGroupReplication to include the new PVC")
 			vgr = waitForPVCInVolumeGroupReplication(f, vgr.Name, pvc3.Name, 2*time.Minute)
 
@@ -228,10 +241,6 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 		})
 
 		ginkgo.It("should remove PVC from VolumeGroupReplication when label is removed", func() {
-			if f.IsVolumeGroupReplicationModeSYNC() {
-				ginkgo.Skip("SYNC replication: PowerStore requires pausing replication before removing volumes from a SYNC replicated VG")
-			}
-
 			ginkgo.By("Getting VolumeGroupReplicationClass configuration")
 			provisioner := f.GetVolumeGroupReplicationProvisioner()
 			gomega.Expect(provisioner).NotTo(gomega.BeEmpty(), "Provisioner must be configured")
@@ -271,6 +280,25 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			pvc2 = f.GetPVC(pvc2.Name)
 			delete(pvc2.Labels, "replication-group")
 			updatePVC(f, pvc2)
+
+			ginkgo.By("Triggering VGR reconciliation by toggling AutoResync")
+			vgr = getVolumeGroupReplication(f, vgr.Name)
+			originalAutoResync := vgr.Spec.AutoResync
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			err := retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				err := f.Client.Update(context.Background(), vgr)
+				if err != nil {
+					return err
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
 
 			ginkgo.By("Waiting for VolumeGroupReplication to remove the PVC")
 			vgr = waitForPVCRemovedFromVolumeGroupReplication(f, vgr.Name, pvc2.Name, 2*time.Minute)
@@ -500,10 +528,6 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 		})
 
 		ginkgo.It("should update VolumeGroupReplicationContent when PVCs are added or removed", func() {
-			if f.IsVolumeGroupReplicationModeSYNC() {
-				ginkgo.Skip("SYNC replication: PowerStore requires pausing replication before adding/removing volumes to/from a SYNC replicated VG")
-			}
-
 			ginkgo.By("Getting VolumeGroupReplicationClass configuration")
 			provisioner := f.GetVolumeGroupReplicationProvisioner()
 			gomega.Expect(provisioner).NotTo(gomega.BeEmpty(), "Provisioner must be configured")
@@ -553,6 +577,26 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			pvc3 = f.WaitForPVCBound(pvc3.Name)
 			newPV3 := pvc3.Spec.VolumeName
 
+			ginkgo.By("Triggering VGR reconciliation by toggling AutoResync")
+			vgr = getVolumeGroupReplication(f, vgr.Name)
+			originalAutoResync := vgr.Spec.AutoResync
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			var err error
+			err = retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				updateErr := f.Client.Update(context.Background(), vgr)
+				if updateErr != nil {
+					return updateErr
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
+
 			ginkgo.By("Waiting for VolumeGroupReplication to include the new PVC")
 			vgr = waitForPVCInVolumeGroupReplication(f, vgr.Name, pvc3.Name, 2*time.Minute)
 
@@ -578,6 +622,21 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			pvc2 = f.GetPVC(pvc2.Name)
 			delete(pvc2.Labels, "replication-group")
 			updatePVC(f, pvc2)
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			err = retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				updateErr := f.Client.Update(context.Background(), vgr)
+				if updateErr != nil {
+					return updateErr
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
 
 			ginkgo.By("Waiting for VolumeGroupReplication to remove the PVC")
 			waitForPVCRemovedFromVolumeGroupReplication(f, vgr.Name, pvc2.Name, 2*time.Minute)
@@ -713,7 +772,6 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			ginkgo.By("Verifying VolumeGroupReplication is deleted")
 			f.WaitForResourceDeleted(vgr, f.GetTimeout("operation"))
 		})
-
 	})
 
 	ginkgo.Context("PVC Deletion Protection in VolumeGroup", func() {
@@ -865,10 +923,6 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 
 	ginkgo.Context("Dynamic Grouping Advanced Scenarios", func() {
 		ginkgo.It("should handle multiple PVC additions and removals dynamically", func() {
-			if f.IsVolumeGroupReplicationModeSYNC() {
-				ginkgo.Skip("SYNC replication: PowerStore requires pausing replication before adding/removing volumes to/from a SYNC replicated VG")
-			}
-
 			ginkgo.By("Getting VolumeGroupReplicationClass configuration")
 			provisioner := f.GetVolumeGroupReplicationProvisioner()
 			gomega.Expect(provisioner).NotTo(gomega.BeEmpty(), "Provisioner must be configured")
@@ -905,6 +959,26 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			pvc3 = f.WaitForPVCBound(pvc3.Name)
 			pvc4 = f.WaitForPVCBound(pvc4.Name)
 
+			ginkgo.By("Triggering VGR reconciliation by toggling AutoResync")
+			vgr = getVolumeGroupReplication(f, vgr.Name)
+			originalAutoResync := vgr.Spec.AutoResync
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			var err error
+			err = retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				updateErr := f.Client.Update(context.Background(), vgr)
+				if updateErr != nil {
+					return updateErr
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
+
 			ginkgo.By("Waiting for all PVCs to be added to the group")
 			gomega.Eventually(func() int {
 				vgr = getVolumeGroupReplication(f, vgr.Name)
@@ -919,6 +993,25 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 			pvc4 = f.GetPVC(pvc4.Name)
 			delete(pvc4.Labels, "replication-group")
 			updatePVC(f, pvc4)
+
+			ginkgo.By("Triggering VGR reconciliation by toggling AutoResync")
+			vgr = getVolumeGroupReplication(f, vgr.Name)
+			originalAutoResync = vgr.Spec.AutoResync
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			err = retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				updateErr := f.Client.Update(context.Background(), vgr)
+				if updateErr != nil {
+					return updateErr
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
 
 			ginkgo.By("Waiting for PVCs to be removed from the group")
 			gomega.Eventually(func() int {
@@ -935,10 +1028,6 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 		})
 
 		ginkgo.It("should handle PVC addition during state transition", func() {
-			if f.IsVolumeGroupReplicationModeSYNC() {
-				ginkgo.Skip("SYNC replication: PowerStore requires pausing replication before adding volumes to a SYNC replicated VG")
-			}
-
 			ginkgo.By("Getting VolumeGroupReplicationClass configuration")
 			provisioner := f.GetVolumeGroupReplicationProvisioner()
 			gomega.Expect(provisioner).NotTo(gomega.BeEmpty(), "Provisioner must be configured")
@@ -976,6 +1065,25 @@ var _ = ginkgo.Describe("VolumeGroupReplication", ginkgo.Ordered, func() {
 
 			ginkgo.By("Waiting for VGR to reach secondary state")
 			vgr = waitForVolumeGroupReplicationState(f, vgr.Name, replicationv1alpha1.SecondaryState)
+
+			ginkgo.By("Triggering VGR reconciliation by toggling AutoResync")
+			vgr = getVolumeGroupReplication(f, vgr.Name)
+			originalAutoResync := vgr.Spec.AutoResync
+
+			// Toggle AutoResync with retry to handle conflicts from VolumeReplication controller
+			err := retryWithBackoff(10, func() error {
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = !originalAutoResync
+				updateErr := f.Client.Update(context.Background(), vgr)
+				if updateErr != nil {
+					return updateErr
+				}
+				// Toggle back to original value
+				vgr = getVolumeGroupReplication(f, vgr.Name)
+				vgr.Spec.AutoResync = originalAutoResync
+				return f.Client.Update(context.Background(), vgr)
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "Failed to toggle AutoResync with retry")
 
 			ginkgo.By("Verifying all 3 PVCs are in the group after transition")
 			gomega.Eventually(func() int {
@@ -1266,6 +1374,31 @@ func getVolumeGroupReplicationContentWithError(f *framework.Framework, name stri
 
 	err := f.Client.Get(ctx, client.ObjectKey{Name: name}, vgrcontent)
 	return vgrcontent, err
+}
+
+// retryWithBackoff executes a function with exponential backoff retry logic
+// Useful for handling conflicts from concurrent controller updates
+func retryWithBackoff(maxRetries int, fn func() error) error {
+	var lastErr error
+	for i := 0; i < maxRetries; i++ {
+		if i > 0 {
+			backoff := time.Duration(i*100) * time.Millisecond
+			ginkgo.GinkgoWriter.Printf("Retry %d/%d after %v backoff\n", i, maxRetries, backoff)
+			time.Sleep(backoff)
+		}
+
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+
+		// If it's a conflict error, retry; otherwise, fail immediately
+		if !apierrors.IsConflict(err) {
+			return err
+		}
+	}
+	return lastErr
 }
 
 // getPVNamesFromVGRContentStatus extracts PV names from VolumeGroupReplicationContent status
